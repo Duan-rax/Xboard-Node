@@ -43,7 +43,11 @@ func buildConfig(kcfg config.KernelConfig, nc *model.NodeSpec, users []model.Use
 
 	// Add default outbounds only if not already defined (Issue #1: Panel priority)
 	if !tags["direct"] {
-		outbounds = append([]M{{"protocol": "freedom", "tag": "direct"}}, outbounds...)
+		directOutbound := M{"protocol": "freedom", "tag": "direct"}
+		if ds := config.NormalizeDirectDomainStrategy("xray", kcfg.DirectDomainStrategy); ds != "" {
+			directOutbound["settings"] = M{"domainStrategy": ds}
+		}
+		outbounds = append([]M{directOutbound}, outbounds...)
 	}
 	if !tags["block"] {
 		// block is often added after direct but before others for safety
@@ -318,23 +322,29 @@ var ss2022Methods = map[string]ss2022Config{
 	"2022-blake3-chacha20-poly1305": {"2022-blake3-chacha20-poly1305", 32},
 }
 
+func encodeSS2022UserKey(cipher, userUUID string) (string, bool) {
+	ss2022, ok := ss2022Methods[cipher]
+	if !ok {
+		return "", false
+	}
+	rawBuf := make([]byte, ss2022.size)
+	copy(rawBuf, userUUID)
+	return base64.StdEncoding.EncodeToString(rawBuf), true
+}
+
 func buildShadowsocks(base M, nc *model.NodeSpec, users []model.UserSpec) M {
-	ss2022, isSS2022 := ss2022Methods[nc.Cipher]
+	_, isSS2022 := ss2022Methods[nc.Cipher]
 
 	clients := make([]M, 0, len(users))
 
 	if isSS2022 {
 		// SS2022: server key at top level, per-user key must be Base64 of fixed-length raw bytes.
 		// Only blake3-aes-* supports multi-user in Xray; chacha20 variant is single-user only.
-		rawBuf := make([]byte, ss2022.size)
 		for i := range users {
 			u := &users[i]
-			for j := range rawBuf {
-				rawBuf[j] = 0
-			}
-			copy(rawBuf, u.UUID)
+			key, _ := encodeSS2022UserKey(nc.Cipher, u.UUID)
 			clients = append(clients, M{
-				"password": base64.StdEncoding.EncodeToString(rawBuf),
+				"password": key,
 				"email":    userEmail(u.ID),
 			})
 		}
@@ -453,12 +463,34 @@ func buildHysteria(base M, nc *model.NodeSpec, users []model.UserSpec, tc kernel
 		nlog.Core().Warn("hysteria requires TLS certificate files; configure cert_mode (self, file, http, dns, or content)")
 	}
 
-	if nc.GetProxyProtocol() {
-		ss["sockopt"] = M{"acceptProxyProtocol": true}
+	if sockopt := existingSockopt(base); len(sockopt) > 0 || nc.GetProxyProtocol() {
+		if sockopt == nil {
+			sockopt = M{}
+		}
+		if nc.GetProxyProtocol() {
+			sockopt["acceptProxyProtocol"] = true
+		}
+		ss["sockopt"] = sockopt
 	}
 
 	base["streamSettings"] = ss
 	return base
+}
+
+func existingSockopt(base M) M {
+	stream, ok := base["streamSettings"].(M)
+	if !ok {
+		return nil
+	}
+	orig, ok := stream["sockopt"].(M)
+	if !ok || len(orig) == 0 {
+		return nil
+	}
+	copied := make(M, len(orig))
+	for k, v := range orig {
+		copied[k] = v
+	}
+	return copied
 }
 
 func applyStreamSettings(base M, nc *model.NodeSpec, tc kernel.TLSCert) {
@@ -597,13 +629,14 @@ func applyStreamSettings(base M, nc *model.NodeSpec, tc kernel.TLSCert) {
 		ss["realitySettings"] = buildRealitySettings(nc)
 	}
 
-	// Proxy Protocol
-	if nc.GetProxyProtocol() {
-		sockopt, ok := base["streamSettings"].(M)["sockopt"].(M)
-		if !ok {
+	// Preserve base sockopt (e.g. reusePort for hitless reload) and enable Proxy Protocol when requested.
+	if sockopt := existingSockopt(base); len(sockopt) > 0 || nc.GetProxyProtocol() {
+		if sockopt == nil {
 			sockopt = M{}
 		}
-		sockopt["acceptProxyProtocol"] = true
+		if nc.GetProxyProtocol() {
+			sockopt["acceptProxyProtocol"] = true
+		}
 		ss["sockopt"] = sockopt
 	}
 
@@ -644,9 +677,11 @@ func buildRealitySettings(nc *model.NodeSpec) M {
 		reality["xver"] = xver
 	}
 	if sn, ok := nc.TLSSettings["server_name"]; ok {
-		reality["serverNames"] = []string{fmt.Sprintf("%v", sn)}
-		if _, exists := reality["dest"]; !exists {
-			reality["dest"] = fmt.Sprintf("%v:443", sn)
+		if snStr := strings.TrimSpace(fmt.Sprintf("%v", sn)); snStr != "" && snStr != "<nil>" {
+			reality["serverNames"] = []string{snStr}
+			if _, exists := reality["dest"]; !exists {
+				reality["dest"] = fmt.Sprintf("%s:443", snStr)
+			}
 		}
 	}
 

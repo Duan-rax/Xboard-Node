@@ -79,6 +79,7 @@ type KernelOverride struct {
 	XrayRealityDestOverride string `yaml:"xray_reality_dest_override,omitempty"`
 	XrayRealityXver         int    `yaml:"xray_reality_xver,omitempty"`
 	DomainStrategy          string `yaml:"domain_strategy,omitempty"`
+	DirectDomainStrategy    string `yaml:"direct_domain_strategy,omitempty"`
 	CustomConfig            string `yaml:"custom_config,omitempty"`
 }
 
@@ -141,6 +142,10 @@ type KernelConfig struct {
 	// DomainStrategy controls Xray routing when a rule needs the destination IP.
 	// Values: AsIs, IPIfNonMatch, IPOnDemand. Sing-box ignores this field.
 	DomainStrategy string `yaml:"domain_strategy"`
+	// DirectDomainStrategy configures IPv4/IPv6 preference on the default direct
+	// outbound (e.g. UseIPv4v6 / prefer_ipv4, UseIPv4 / ipv4_only, UseIPv6v4 /
+	// prefer_ipv6, UseIPv6 / ipv6_only). Ignored if a custom "direct" outbound is defined.
+	DirectDomainStrategy string `yaml:"direct_domain_strategy"`
 	// GeoDataDir is the directory that contains GeoIP/GeoSite database files.
 	// For sing-box: geoip.db and geosite.db (geoip2-format).
 	// For xray:     geoip.dat and geosite.dat.
@@ -548,6 +553,9 @@ func (c *Config) inheritFrom(parent *Config) {
 	if c.Kernel.DomainStrategy == "" {
 		c.Kernel.DomainStrategy = parent.Kernel.DomainStrategy
 	}
+	if c.Kernel.DirectDomainStrategy == "" {
+		c.Kernel.DirectDomainStrategy = parent.Kernel.DirectDomainStrategy
+	}
 	if c.Kernel.GeoDataDir == "" {
 		c.Kernel.GeoDataDir = parent.Kernel.GeoDataDir
 	}
@@ -809,6 +817,31 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("kernel.domain_strategy must be AsIs, IPIfNonMatch, or IPOnDemand")
 	}
+	if err := validateKernelRealityOverride(c.Kernel.XrayRealityDestOverride, c.Kernel.XrayRealityXver); err != nil {
+		return err
+	}
+	if err := validateDirectDomainStrategy(c.Kernel.DirectDomainStrategy); err != nil {
+		return err
+	}
+	for i, n := range c.Nodes {
+		if n.Kernel == nil {
+			continue
+		}
+		dest := c.Kernel.XrayRealityDestOverride
+		if n.Kernel.XrayRealityDestOverride != "" {
+			dest = n.Kernel.XrayRealityDestOverride
+		}
+		xver := c.Kernel.XrayRealityXver
+		if n.Kernel.XrayRealityXver != 0 {
+			xver = n.Kernel.XrayRealityXver
+		}
+		if err := validateKernelRealityOverride(dest, xver); err != nil {
+			return fmt.Errorf("nodes[%d].kernel: %w", i, err)
+		}
+		if err := validateDirectDomainStrategy(n.Kernel.DirectDomainStrategy); err != nil {
+			return fmt.Errorf("nodes[%d].kernel: %w", i, err)
+		}
+	}
 	dataProvider := strings.ToLower(strings.TrimSpace(c.Kernel.GeoDataProvider))
 	switch dataProvider {
 	case "", "metacubex", "meta", "metacube", "loyalsoldier", "loyal", "sagernet", "sager", "custom":
@@ -908,6 +941,9 @@ func (c *Config) ExpandNodes() []*Config {
 			}
 			if entry.Kernel.DomainStrategy != "" {
 				nodeCfg.Kernel.DomainStrategy = entry.Kernel.DomainStrategy
+			}
+			if entry.Kernel.DirectDomainStrategy != "" {
+				nodeCfg.Kernel.DirectDomainStrategy = entry.Kernel.DirectDomainStrategy
 			}
 			if entry.Kernel.CustomConfig != "" {
 				nodeCfg.Kernel.CustomConfig = entry.Kernel.CustomConfig

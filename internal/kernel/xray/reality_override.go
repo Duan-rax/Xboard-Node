@@ -29,9 +29,10 @@ func applyRealityRuntimeOverride(inbound M, nc *model.NodeSpec, kcfg config.Kern
 		return
 	}
 
-	// Some panel versions expose only dest. Derive serverNames from the
-	// original public destination before replacing the runtime destination.
-	if _, hasServerNames := reality["serverNames"]; !hasServerNames {
+	// Some panel versions expose only dest (or send an empty server_name). Derive
+	// serverNames from the original public destination before replacing the runtime
+	// destination.
+	if !hasValidServerNames(reality["serverNames"]) {
 		if serverName := realityPublicServerName(nc, reality["dest"]); serverName != "" {
 			reality["serverNames"] = []string{serverName}
 		}
@@ -58,6 +59,24 @@ func realityPublicServerName(nc *model.NodeSpec, generatedDest any) string {
 		}
 	}
 	return realityHost(fmt.Sprintf("%v", generatedDest))
+}
+
+func hasValidServerNames(raw any) bool {
+	switch names := raw.(type) {
+	case []string:
+		for _, n := range names {
+			if strings.TrimSpace(n) != "" {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range names {
+			if s := strings.TrimSpace(fmt.Sprintf("%v", item)); s != "" && s != "<nil>" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func realityHost(destination string) string {

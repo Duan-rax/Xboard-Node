@@ -14,6 +14,8 @@
 #   # xray_access_log: "/var/log/xboard-node/xray-access.log"
 #   # Xray routing strategy when IP/CIDR rules need a resolved destination.
 #   # domain_strategy: "AsIs" # AsIs | IPIfNonMatch | IPOnDemand
+#   # Default direct outbound IPv4/IPv6 preference (applies to both xray and singbox).
+#   # direct_domain_strategy: "prefer_ipv4" # prefer_ipv4 | ipv4_only | prefer_ipv6 | ipv6_only | UseIPv4v6 | ...
 #   # Xray-only Reality runtime overrides. Keep the panel Reality dest public
 #   # for subscription generation, then point the node at a local Nginx/Caddy
 #   # listener that accepts PROXY protocol.

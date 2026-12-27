@@ -44,7 +44,11 @@ func buildConfig(kcfg config.KernelConfig, nc *model.NodeSpec, users []model.Use
 
 	// Add default outbounds only if not already defined
 	if !tags["direct"] {
-		outbounds = append([]M{{"type": "direct", "tag": "direct"}}, outbounds...)
+		directOutbound := M{"type": "direct", "tag": "direct"}
+		if ds := config.NormalizeDirectDomainStrategy("singbox", kcfg.DirectDomainStrategy); ds != "" {
+			directOutbound["domain_strategy"] = ds
+		}
+		outbounds = append([]M{directOutbound}, outbounds...)
 	}
 	if !tags["block"] {
 		outbounds = append(outbounds, M{"type": "block", "tag": "block"})

@@ -595,8 +595,12 @@ func toMemoryUser(proto string, nc *model.NodeSpec, u model.UserSpec) (*protocol
 
 	case "shadowsocks":
 		if strings.HasPrefix(nc.Cipher, "2022-blake3-") {
-			// 2022-blake3 multi-user mode
-			mu.Account = &ss2022.MemoryAccount{Key: u.UUID}
+			// 2022-blake3 multi-user mode requires Base64-encoded fixed-length key matching buildShadowsocks.
+			key, ok := encodeSS2022UserKey(nc.Cipher, u.UUID)
+			if !ok {
+				return nil, fmt.Errorf("unsupported ss2022 cipher: %s", nc.Cipher)
+			}
+			mu.Account = &ss2022.MemoryAccount{Key: key}
 		} else {
 			// Traditional SS — build via getCipher path
 			ct := parseCipherType(nc.Cipher)
@@ -653,7 +657,14 @@ func hexEncode(dst, src []byte) {
 
 // ensureGeoData downloads geo databases when routes reference geoip/geosite.
 func (x *Xray) ensureGeoData(nc *model.NodeSpec) {
-	needIP, needSite := kernel.NeedsGeoIP(nc.Routes), kernel.NeedsGeoSite(nc.Routes)
+	needIP := kernel.NeedsGeoIP(nc.Routes) ||
+		kernel.NeedsGeoIPRules(nc.CustomRouteRules) ||
+		kernel.NeedsGeoIPRaw(nc.CustomRoutes) ||
+		kernel.NeedsGeoIPRaw(x.cfg.CustomRoute)
+	needSite := kernel.NeedsGeoSite(nc.Routes) ||
+		kernel.NeedsGeoSiteRules(nc.CustomRouteRules) ||
+		kernel.NeedsGeoSiteRaw(nc.CustomRoutes) ||
+		kernel.NeedsGeoSiteRaw(x.cfg.CustomRoute)
 	if !needIP && !needSite {
 		return
 	}

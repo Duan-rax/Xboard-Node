@@ -47,6 +47,77 @@ func NeedsRuleSets(routes []model.RouteRule) bool {
 	return false
 }
 
+// NeedsGeoIPRaw returns true when raw route rules reference a "geoip:" entry.
+func NeedsGeoIPRaw(rules []map[string]any) bool {
+	return rawRulesHavePrefix(rules, []string{"ip", "sourceIP", "geoip"}, "geoip:")
+}
+
+// NeedsGeoSiteRaw returns true when raw route rules reference a "geosite:" entry.
+func NeedsGeoSiteRaw(rules []map[string]any) bool {
+	return rawRulesHavePrefix(rules, []string{"domain", "geosite"}, "geosite:")
+}
+
+func rawRulesHavePrefix(rules []map[string]any, keys []string, prefix string) bool {
+	for _, rule := range rules {
+		for _, key := range keys {
+			raw, ok := rule[key]
+			if !ok || raw == nil {
+				continue
+			}
+			if key == "geoip" || key == "geosite" {
+				if hasNonEmptyString(raw) {
+					return true
+				}
+				continue
+			}
+			if hasStringPrefix(raw, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasNonEmptyString(raw any) bool {
+	switch v := raw.(type) {
+	case string:
+		return strings.TrimSpace(v) != ""
+	case []string:
+		for _, item := range v {
+			if strings.TrimSpace(item) != "" {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasStringPrefix(raw any, prefix string) bool {
+	switch v := raw.(type) {
+	case string:
+		return strings.HasPrefix(strings.TrimSpace(v), prefix)
+	case []string:
+		for _, item := range v {
+			if strings.HasPrefix(strings.TrimSpace(item), prefix) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.HasPrefix(strings.TrimSpace(s), prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // NeedsSniff reports whether structured routes depend on a destination domain
 // or a sniffed application protocol. IP/port-only rules do not need payload
 // inspection and therefore avoid the sniffing delay.
